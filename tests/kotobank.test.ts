@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { detectIds } from '../src/core/ids/detect';
 import { idKey } from '../src/core/ids/types';
-import { ChooseEntryError, entryLabel, entryToRecord, parsePublisher, parseWriters, parseKotobankPage } from '../src/core/sources/kotobank';
+import { ChooseEntryError, entryLabel, entryToRecord, listKotobankEntries, parsePublisher, parseWriters, parseKotobankPage } from '../src/core/sources/kotobank';
 import { resolveId } from '../src/core/sources/resolve';
 import { generate } from '../src/core/templates/generate';
 import { fakeContext, fixture } from './helpers';
@@ -145,5 +145,18 @@ describe('resolveId（コトバンクの言及）', () => {
     expect(generate(record, { family: 'ja', today: '2026-10-06' }).inline).toBe(
       `<ref>{{Cite encyclopedia ja |title=油 |encyclopedia=世界大百科事典（旧版） |publisher=平凡社 |url=${URL_HIRANO}#sekai_refs |access-date=2026-10-06 |via=コトバンク}}</ref>`,
     );
+  });
+});
+
+describe('ページの全項目の一覧（「別の項目にする」用）', () => {
+  it('項目を指定した識別子でも、同じページの全項目を候補の形で返す', async () => {
+    const list = await listKotobankEntries(detectIds(`${URL_HIRANO}#w-1199559`)[0], fakeContext(routes));
+    expect(list.length).toBe(hirano().entries.length);
+    expect(list.map((c) => c.extra?.wid)).toEqual(hirano().entries.map((e) => e.wid));
+    expect(list.every((c) => c.type === 'kotobank' && c.value === '平野郷-864282' && c.label)).toBe(true);
+  });
+
+  it('ページが読めないときは例外にする（呼び出し側が候補なしとして扱う）', async () => {
+    await expect(listKotobankEntries(detectIds(`${URL_HIRANO}#w-1199559`)[0], fakeContext([]))).rejects.toThrow();
   });
 });

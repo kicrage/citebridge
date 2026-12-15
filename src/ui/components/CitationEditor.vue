@@ -1,18 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
-import {
-  CdxAccordion,
-  CdxButton,
-  CdxField,
-  CdxIcon,
-  CdxInfoChip,
-  CdxMessage,
-  CdxSelect,
-  CdxTextArea,
-  CdxTextInput,
-  CdxToggleButtonGroup,
-} from '@wikimedia/codex';
-import { cdxIconAlert, cdxIconBookmark, cdxIconCopy, cdxIconReference } from '@wikimedia/codex-icons';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { applyOverrides } from '@/core/merge/merge';
 import type { Passage, PassageMode } from '@/core/model/passage';
 import type { CiteRecord, SourceId } from '@/core/model/record';
@@ -23,10 +10,20 @@ import { wrapRef } from '@/core/templates/serialize';
 import { validateCall } from '@/core/templates/validate';
 import { nameToString } from '@/core/transforms/names';
 import { parseTemplateAt } from '@/core/wikitext/template';
-import { addClip, db } from '@/db/dexie';
+import { addClip, db, savePassageText } from '@/db/dexie';
 import { wikiInsert } from '@/lib/wiki-client';
-import { MODE_LABELS, SOURCE_LABELS, TYPE_LABELS, modeItems } from '../labels';
-import { article, copyText, notify, settings } from '../store';
+import { SOURCE_LABELS, TYPE_LABELS, modeItems } from '../labels';
+import { article, copyText, current, editorDirty, notify, settings } from '../store';
+import Btn from '../kit/Btn.vue';
+import Chip from '../kit/Chip.vue';
+import Disclosure from '../kit/Disclosure.vue';
+import Field from '../kit/Field.vue';
+import Icon from '../kit/Icon.vue';
+import Message from '../kit/Message.vue';
+import Segmented from '../kit/Segmented.vue';
+import Select from '../kit/Select.vue';
+import TextArea from '../kit/TextArea.vue';
+import TextInput from '../kit/TextInput.vue';
 import RecordForm from './RecordForm.vue';
 
 const props = defineProps<{
@@ -51,10 +48,18 @@ watch(
     overrides.value = (await db.records.get(key))?.overrides ?? {};
     templateChoice.value = null;
     manual.value = null;
+    refName.value = '';
+    familyChoice.value = 'auto';
   },
   { immediate: true },
 );
 watch(() => settings.value.passageMode, (m) => (mode.value = m));
+
+// 手で書き換えた内容は保存されない。切り替え前に確認できるよう、親に知らせる（ポップアップは対象外）
+if (!props.compact) {
+  watch(() => manual.value !== null, (dirty) => (editorDirty.value = dirty), { immediate: true });
+  onBeforeUnmount(() => (editorDirty.value = false));
+}
 
 const effective = computed(() => applyOverrides(props.record, overrides.value));
 
@@ -69,9 +74,18 @@ async function patch(p: Partial<CiteRecord>) {
 }
 
 function resetOverrides() {
+  const prev = overrides.value;
+  const key = props.record.key;
   overrides.value = {};
   manual.value = null;
-  db.records.update(props.record.key, { overrides: undefined });
+  db.records.update(key, { overrides: undefined });
+  notify('書誌情報を取得した値に戻しました', 'notice', {
+    label: '元に戻す',
+    run: () => {
+      if (props.record.key === key) overrides.value = prev;
+      db.records.update(key, { overrides: JSON.parse(JSON.stringify(prev)) });
+    },
+  });
 }
 
 const family = computed<Family | undefined>(() => (familyChoice.value === 'auto' ? undefined : familyChoice.value));
@@ -92,7 +106,7 @@ const gen = computed(() =>
 const out = computed(() => {
   const g = gen.value;
   if (manual.value === null) return { wikitext: g.wikitext, inline: g.inline, bibliography: g.bibliography, issues: g.issues };
-  const text = manual.value.trim();
+  const text = manual.value.trim(); // 検証と挿入には前後の空白を除いたものを使う（欄の表示は打った通りに残す）
   const name = refName.value.trim() || undefined;
   const base = { wikitext: text, inline: g.sfn ?? wrapRef(text, name), bibliography: g.sfn ? `* ${text}` : undefined };
   const t = parseTemplateAt(text, 0);
@@ -101,11 +115,16 @@ const out = computed(() => {
   return { ...base, issues: validateCall(call) };
 });
 
-const familyButtons = computed(() => [
-  { value: 'auto', label: article.style?.family ? `記事に合わせる（${article.style.family === 'ja' ? 'ja' : '2'}）` : '自動' },
-  { value: 'ja', label: 'Cite ○○ ja' },
-  { value: '2', label: 'Cite ○○2' },
-]);
+/** 「自動」の中身は、設定で系統を固定しているときはその系統、そうでなければ記事に合わせる */
+const familyButtons = computed(() => {
+  const fixed = settings.value.family !== 'auto' ? settings.value.family : undefined;
+  const autoFamily = fixed ?? article.style?.family;
+  return [
+    { value: 'auto', label: autoFamily ? `自動（${autoFamily === 'ja' ? 'ja' : '2'}）` : '自動' },
+    { value: 'ja', label: 'Cite ○○ ja' },
+    { value: '2', label: 'Cite ○○2' },
+  ];
+});
 
 const templateItems = computed(() =>
   listTemplates(gen.value.family)
@@ -113,13 +132,13 @@ const templateItems = computed(() =>
     .sort((a, b) => a.label.localeCompare(b.label)),
 );
 
-function onTemplate(v: string | number | null) {
-  templateChoice.value = v === gen.value.call.template && !templateChoice.value ? null : (v as string);
+function onTemplate(v: string | null | undefined) {
+  templateChoice.value = v === gen.value.call.template && !templateChoice.value ? null : (v ?? null);
   manual.value = null;
 }
 
-function onFamily(v: unknown) {
-  familyChoice.value = v as 'auto' | Family;
+function onFamily(v: string | undefined) {
+  familyChoice.value = (v ?? 'auto') as 'auto' | Family;
   templateChoice.value = null;
   manual.value = null;
 }
@@ -180,123 +199,162 @@ async function insert() {
   }
 }
 
-async function clip() {
+/** ページで選択されていた文があり、まだ一節にしていないとき、その文（取り込んだ出典に対するものだけ） */
+const pendingSelection = computed(() => (current.selection?.recordKey === props.record.key ? current.selection : undefined));
+
+/** 選択されていた文を一節として保存する（自動では保存しない）。保存すると資料箱にも入る */
+async function saveSelection() {
+  const s = pendingSelection.value;
+  if (!s) return;
   await patch({});
+  const p = await savePassageText(props.record.key, s.text, s.url);
   await addClip(props.record.key);
-  notify('出典クリップボードに保存しました');
+  current.passage = p;
+  current.selection = undefined;
+  notify('一節を保存しました。ページ番号は資料箱のタブで入力できます');
 }
+
+async function clip() {
+  // 手入力などでまだ保存されていない文献も、ここで保存する（手で直したウィキテキストには触れない）
+  if (!(await db.records.get(props.record.key)))
+    await db.records.put({ key: props.record.key, record: props.record, updatedAt: new Date().toISOString() });
+  await addClip(props.record.key);
+  notify('資料箱に保存しました');
+}
+
+/** 取得元のエラー表示（内部の ID ではなく、ソース名と原因を出す） */
+const errorText = computed(() =>
+  (props.sourceErrors ?? []).map((e) => `${SOURCE_LABELS[e.source as SourceId] ?? e.source}: ${e.message}`),
+);
 </script>
 
 <template>
-  <div class="cb-stack">
+  <div class="cb-stack cb-editor">
     <div class="cb-row">
-      <cdx-info-chip>{{ TYPE_LABELS[effective.type] }}</cdx-info-chip>
-      <span class="cb-subtle">取得元: {{ sources || '—' }}</span>
+      <Chip>{{ TYPE_LABELS[effective.type] }}</Chip>
+      <span class="cb-subtle cb-grow">取得元: {{ sources || '—' }}</span>
     </div>
 
-    <cdx-message v-if="sourceErrors?.length && !compact" type="warning" inline>
-      一部のソースから取得できませんでした: {{ sourceErrors.map((e) => e.source).join('、') }}
-    </cdx-message>
+    <Message v-if="errorText.length && !compact" kind="warn">
+      一部のソースから取得できませんでした:
+      <ul class="cb-list cb-subtle"><li v-for="t in errorText" :key="t">{{ t }}</li></ul>
+    </Message>
 
-    <cdx-message v-if="conflicts.length && !compact" type="warning">
+    <Message v-if="conflicts.length && !compact" kind="warn">
       <div class="cb-stack">
         <span>ソースによって値が違う項目があります。使う値を選べます。</span>
-        <div v-for="c in conflicts" :key="c.field" class="cb-row">
+        <div v-for="c in conflicts" :key="c.field" class="cb-stack">
           <strong>{{ FIELD_LABELS[c.field] ?? c.field }}</strong>
-          <cdx-button v-for="o in c.options" :key="o.source" size="small" @click="patch({ [c.field]: o.value })">
-            {{ o.text }}（{{ o.source }}）
-          </cdx-button>
+          <div class="cb-choices">
+            <Btn v-for="o in c.options" :key="o.source" small @click="patch({ [c.field]: o.value })">{{ o.text }}（{{ o.source }}）</Btn>
+          </div>
         </div>
       </div>
-    </cdx-message>
+    </Message>
 
-    <cdx-field v-if="!compact" is-fieldset>
-      <template #label>テンプレートの系統</template>
-      <cdx-toggle-button-group :model-value="familyChoice" :buttons="familyButtons" @update:model-value="onFamily" />
-    </cdx-field>
+    <Message v-if="pendingSelection && !passage && !compact">
+      <div class="cb-stack">
+        <span>ページで選択していた文: 「{{ pendingSelection.text.length > 40 ? pendingSelection.text.slice(0, 40) + '…' : pendingSelection.text }}」</span>
+        <div class="cb-row">
+          <Btn small @click="saveSelection"><Icon name="quotes" />一節として保存</Btn>
+        </div>
+      </div>
+    </Message>
 
-    <div class="cb-row">
-      <cdx-field class="cb-grow">
-        <template #label>テンプレート</template>
-        <cdx-select :selected="gen.call.template" :menu-items="templateItems" @update:selected="onTemplate" />
-      </cdx-field>
-      <cdx-field v-if="passage" class="cb-grow">
-        <template #label>一節の使い方</template>
-        <cdx-select v-model:selected="mode" :menu-items="modeItems" :default-label="MODE_LABELS[mode]" />
-      </cdx-field>
-    </div>
-
-    <cdx-message v-if="passage" type="notice" inline>
+    <Message v-if="passage">
       一節: 「{{ passage.text.length > 40 ? passage.text.slice(0, 40) + '…' : passage.text }}」
       {{ passage.page ? `（${passage.pageKind === 'koma' ? 'コマ' : 'p.'} ${passage.page}）` : '（ページ未入力）' }}
-    </cdx-message>
+    </Message>
 
-    <cdx-accordion v-if="!compact">
-      <template #title>書誌情報を直す</template>
-      <div class="cb-stack">
-        <record-form :record="effective" @patch="patch" />
-        <div class="cb-row">
-          <cdx-button weight="quiet" :disabled="!Object.keys(overrides).length" @click="resetOverrides">取得した値に戻す</cdx-button>
-        </div>
-      </div>
-    </cdx-accordion>
+    <Field v-if="!compact" label="テンプレートの系統" group>
+      <Segmented :model-value="familyChoice" :items="familyButtons" label="テンプレートの系統" @update:model-value="onFamily" />
+    </Field>
 
-    <cdx-field>
-      <template #label>ウィキテキスト</template>
-      <template #description>直接書き換えることもできます</template>
-      <cdx-text-area
-        class="cb-code"
-        :model-value="out.wikitext"
-        autosize
-        :rows="compact ? 4 : 6"
-        @update:model-value="(v: string) => (manual = v)"
-      />
-    </cdx-field>
-    <div v-if="manual !== null" class="cb-row">
-      <span class="cb-subtle">手で編集中です。書誌情報やテンプレートを変えると生成し直します。</span>
-      <cdx-button size="small" weight="quiet" @click="manual = null">生成し直す</cdx-button>
+    <div class="cb-row cb-selects">
+      <Field class="cb-grow" label="テンプレート">
+        <Select :model-value="gen.call.template" :items="templateItems" @update:model-value="onTemplate" />
+      </Field>
+      <Field v-if="passage" class="cb-grow" label="一節の使い方">
+        <Select v-model="mode" :items="modeItems" />
+      </Field>
     </div>
 
-    <cdx-message v-if="gen.dropped.length && manual === null" type="notice" inline>
+    <Field label="ウィキテキスト" description="直接書き換えることもできます">
+      <TextArea class="cb-code" :model-value="manual ?? out.wikitext" rows="5" spellcheck="false" @update:model-value="(v: string) => (manual = v)" />
+    </Field>
+    <div v-if="manual !== null" class="cb-row">
+      <span class="cb-subtle cb-grow">手で編集中です。書誌情報やテンプレートを変えると生成し直します。</span>
+      <Btn small variant="quiet" @click="manual = null">生成し直す</Btn>
+    </div>
+
+    <Message v-if="gen.dropped.length && manual === null">
       {{ gen.call.template }} で使えないため省いた引数: {{ gen.dropped.map((p) => p.name).join('、') }}
-    </cdx-message>
+    </Message>
     <ul v-if="out.issues.length" class="cb-list">
-      <li v-for="(i, n) in out.issues" :key="n" class="cb-row">
-        <cdx-icon :icon="cdxIconAlert" size="small" :class="i.level === 'error' ? 'cb-error' : 'cb-warning'" />
-        <span>{{ i.message }}</span>
+      <li v-for="(i, n) in out.issues" :key="n" class="cb-row cb-issue" :class="i.level === 'error' ? 'cb-error' : 'cb-warning'">
+        <Icon name="alert" />
+        <span class="cb-grow"><strong>{{ i.level === 'error' ? 'エラー' : '注意' }}</strong> {{ i.message }}</span>
       </li>
     </ul>
 
-    <cdx-field v-if="!compact && mode !== 'sfn'" optional>
-      <template #label>ref name</template>
-      <cdx-text-input v-model="refName" placeholder="同じ出典を何度も使うとき" />
-    </cdx-field>
+    <Field v-if="!compact && mode !== 'sfn'" label="ref name" description="同じ出典を何度も使うとき" optional>
+      <TextInput v-model="refName" />
+    </Field>
 
     <div v-if="mode === 'sfn' && out.bibliography" class="cb-stack">
       <span class="cb-subtle">本文に入るもの</span>
       <code class="cb-mono">{{ out.inline }}</code>
     </div>
 
-    <div class="cb-row">
-      <cdx-button action="progressive" weight="primary" :disabled="!canInsert" @click="insert">
-        <cdx-icon :icon="cdxIconReference" />編集画面に挿入
-      </cdx-button>
-      <cdx-button @click="copyText(out.inline)"><cdx-icon :icon="cdxIconCopy" />コピー</cdx-button>
-      <cdx-button v-if="mode === 'sfn'" @click="copyText(out.wikitext)">本体をコピー</cdx-button>
-      <cdx-button v-if="!compact" weight="quiet" @click="clip"><cdx-icon :icon="cdxIconBookmark" />クリップボードに保存</cdx-button>
+    <Disclosure v-if="!compact" title="書誌情報を直す">
+      <div class="cb-stack">
+        <RecordForm :record="effective" @patch="patch" />
+        <div class="cb-row">
+          <Btn variant="quiet" :disabled="!Object.keys(overrides).length" @click="resetOverrides">取得した値に戻す</Btn>
+        </div>
+      </div>
+    </Disclosure>
+
+    <div class="cb-actions">
+      <span v-if="!canInsert" class="cb-subtle">
+        {{ article.status?.visualEditor ? 'ビジュアルエディターには未対応です。ソース編集に切り替えてください。' : '挿入するには、アクティブなタブでウィキペディアのソース編集画面を開いてください。' }}
+      </span>
+      <span v-else-if="errorCount" class="cb-subtle cb-error">エラーが {{ errorCount }} 件あります。このまま挿入すると記事にエラー表示が出ます。</span>
+      <div class="cb-row">
+        <Btn variant="primary" :disabled="!canInsert" @click="insert"><Icon name="insert" />編集画面に挿入</Btn>
+        <Btn @click="copyText(out.inline)"><Icon name="copy" />コピー</Btn>
+        <Btn v-if="mode === 'sfn'" @click="copyText(out.wikitext)">本体をコピー</Btn>
+        <Btn v-if="!compact" variant="quiet" @click="clip"><Icon name="bookmark" />資料箱に保存</Btn>
+      </div>
     </div>
-    <span v-if="!canInsert" class="cb-subtle">
-      {{ article.status?.visualEditor ? 'ビジュアルエディターには未対応です。ソース編集に切り替えてください。' : '挿入するには、アクティブなタブでウィキペディアのソース編集画面を開いてください。' }}
-    </span>
-    <span v-else-if="errorCount" class="cb-subtle">エラーが {{ errorCount }} 件あります。このまま挿入すると記事にエラー表示が出ます。</span>
   </div>
 </template>
 
 <style scoped>
 .cb-error {
-  color: var(--color-icon-error);
+  color: var(--err);
 }
 .cb-warning {
-  color: var(--color-icon-warning);
+  color: var(--warn);
+}
+.cb-issue {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+.cb-selects > * {
+  min-width: 9em;
+}
+/* 操作ボタンは、長い画面でも下に残して、いつでも押せるようにする */
+.cb-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 -12px;
+  padding: 8px 12px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
 }
 </style>

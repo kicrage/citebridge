@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
-import { CdxButton, CdxIcon, CdxMessage } from '@wikimedia/codex';
-import { cdxIconWindow } from '@wikimedia/codex-icons';
 import type { CiteRecord } from '@/core/model/record';
 import CitationEditor from '@/ui/components/CitationEditor.vue';
 import IdInput from '@/ui/components/IdInput.vue';
-import { dismiss, notices, refreshArticle } from '@/ui/store';
+import Btn from '@/ui/kit/Btn.vue';
+import Icon from '@/ui/kit/Icon.vue';
+import Toasts from '@/ui/kit/Toasts.vue';
+import { refreshArticle } from '@/ui/store';
 
 const record = ref<CiteRecord>();
 const errors = ref<{ source: string; message: string }[]>([]);
@@ -28,17 +29,17 @@ onMounted(refreshArticle);
   <div class="cb-popup cb-stack">
     <div class="cb-row">
       <strong class="cb-grow">Citebridge</strong>
-      <cdx-button weight="quiet" size="small" @click="openPanel"><cdx-icon :icon="cdxIconWindow" />サイドパネル</cdx-button>
+      <Btn variant="quiet" small @click="openPanel"><Icon name="panel" />サイドパネルで開く</Btn>
     </div>
-    <cdx-message v-for="n in notices" :key="n.id" :type="n.type" allow-user-dismiss @user-dismissed="dismiss(n.id)">{{ n.text }}</cdx-message>
     <id-input @resolved="onResolved" />
-    <citation-editor v-if="record" :record="record" :source-errors="errors" compact />
+    <citation-editor v-if="record" :key="record.key" :record="record" :source-errors="errors" compact />
+    <Toasts />
   </div>
 </template>
 
 <style scoped>
 .cb-popup {
   width: 420px;
-  padding: var(--spacing-75);
+  padding: 12px;
 }
 </style>

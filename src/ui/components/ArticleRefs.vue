@@ -1,7 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { CdxButton, CdxCheckbox, CdxIcon, CdxInfoChip, CdxMessage, CdxProgressBar } from '@wikimedia/codex';
-import { cdxIconArticleSearch, cdxIconNext, cdxIconReload } from '@wikimedia/codex-icons';
+import { computed, ref, watch } from 'vue';
 import { mapRecord } from '@/core/templates/mapper';
 import { getTemplate } from '@/core/templates/profiles';
 import { validateCall, type Issue } from '@/core/templates/validate';
@@ -21,6 +19,11 @@ import type { ParsedTemplate } from '@/core/wikitext/template';
 import { sendToBackground } from '@/lib/messages';
 import { wikiGetText, wikiSelect, wikiSetText } from '@/lib/wiki-client';
 import { article, notify, refreshArticle, settings } from '../store';
+import Btn from '../kit/Btn.vue';
+import Chip from '../kit/Chip.vue';
+import Choice from '../kit/Choice.vue';
+import Icon from '../kit/Icon.vue';
+import Message from '../kit/Message.vue';
 
 interface Entry {
   t: ParsedTemplate;
@@ -30,6 +33,7 @@ interface Entry {
   /** 補完候補（調べた後） */
   fills?: (FillSuggestion & { on: boolean })[];
   busy?: boolean;
+  applying?: boolean;
   note?: string;
 }
 
@@ -37,13 +41,31 @@ const loading = ref(false);
 const error = ref('');
 const entries = ref<Entry[]>([]);
 const dupCount = ref(0);
+/** 読み込みを済ませたか（「まだ読み込んでいない」と「出典が 0 件」を区別する） */
+const loaded = ref(false);
+let latest = 0;
+
+// 別の記事のタブに移ったら、前の記事の一覧は捨てる
+watch(
+  () => article.status?.pageName,
+  () => {
+    latest++;
+    entries.value = [];
+    dupCount.value = 0;
+    loaded.value = false;
+    error.value = '';
+  },
+);
 
 async function load() {
+  if (loading.value) return;
+  const mine = ++latest;
   loading.value = true;
   error.value = '';
   try {
     await refreshArticle();
     const text = await wikiGetText();
+    if (mine !== latest) return;
     entries.value = findAllCites(text).map((t) => {
       const family = citeFamily(t.name);
       const ex = existingParams(t);
@@ -54,11 +76,13 @@ async function load() {
       return { t, family, title: ex.get('title')?.value || ex.get('chapter')?.value || '（題名なし）', issues };
     });
     dupCount.value = duplicateRefs(findRefs(text)).length;
+    loaded.value = true;
   } catch (e: any) {
+    if (mine !== latest) return;
     error.value = String(e?.message ?? e);
     entries.value = [];
   } finally {
-    loading.value = false;
+    if (mine === latest) loading.value = false;
   }
 }
 
@@ -101,7 +125,8 @@ async function suggest(e: Entry) {
 
 async function apply(e: Entry) {
   const chosen = (e.fills ?? []).filter((f) => f.on);
-  if (!chosen.length) return;
+  if (!chosen.length || e.applying) return;
+  e.applying = true;
   try {
     const text = await wikiGetText();
     const t = relocate(text, e.t);
@@ -113,6 +138,8 @@ async function apply(e: Entry) {
     await load();
   } catch (err: any) {
     notify(String(err?.message ?? err), 'error');
+  } finally {
+    e.applying = false;
   }
 }
 
@@ -122,53 +149,48 @@ const familyLabel = (f: Entry['family']) => (f === 'ja' ? 'ja' : f === '2' ? '2'
 <template>
   <div class="cb-stack">
     <div class="cb-row">
-      <cdx-button action="progressive" :disabled="loading" @click="load">
-        <cdx-icon :icon="entries.length ? cdxIconReload : cdxIconArticleSearch" />記事の出典を読み込む
-      </cdx-button>
+      <Btn variant="primary" :disabled="loading" @click="load">
+        <Icon :name="loaded ? 'reload' : 'search'" />{{ loading ? '読み込み中…' : loaded ? '読み込み直す' : '記事の出典を読み込む' }}
+      </Btn>
     </div>
-    <cdx-progress-bar v-if="loading" inline aria-label="読み込み中" />
-    <cdx-message v-if="error" type="error" inline>{{ error }}</cdx-message>
+    <Message v-if="error" kind="error">{{ error }}</Message>
     <div v-if="counts && entries.length" class="cb-subtle">
       Cite ○○ ja: {{ counts.ja }} / Cite ○○2: {{ counts['2'] }} / 旧来の Cite ○○: {{ counts.legacy }}
       <template v-if="article.style?.family">（新しい出典は {{ article.style.family === 'ja' ? 'ja 系' : '2 系' }} で作ります）</template>
     </div>
-    <cdx-message v-if="dupCount" type="notice" inline>
-      同じ文献・同じページを指す &lt;ref&gt; が {{ dupCount }} 組あります。&lt;ref name&gt; でまとめられます。
-    </cdx-message>
+    <Message v-if="dupCount">同じ文献・同じページを指す &lt;ref&gt; が {{ dupCount }} 組あります。&lt;ref name&gt; でまとめられます。</Message>
 
     <ul class="cb-list">
       <li v-for="(e, i) in entries" :key="i + ':' + e.t.start" class="cb-item">
         <div class="cb-stack">
           <div class="cb-row">
-            <cdx-info-chip :status="e.issues.some((x) => x.level === 'error') ? 'error' : e.issues.length ? 'warning' : 'notice'">
-              {{ familyLabel(e.family) }}
-            </cdx-info-chip>
+            <Chip :kind="e.issues.some((x) => x.level === 'error') ? 'error' : e.issues.length ? 'warn' : 'neutral'">{{ familyLabel(e.family) }}</Chip>
             <span class="cb-grow">{{ e.title }}</span>
-            <cdx-button weight="quiet" size="small" aria-label="編集画面で表示" @click="jump(e)"><cdx-icon :icon="cdxIconNext" /></cdx-button>
+            <Btn variant="quiet" small aria-label="編集画面で表示" @click="jump(e)"><Icon name="next" /></Btn>
           </div>
           <div class="cb-subtle cb-mono">{{ e.t.name }}</div>
           <ul v-if="e.issues.length" class="cb-list cb-subtle">
             <li v-for="(x, n) in e.issues" :key="n">{{ x.level === 'error' ? 'エラー' : '注意' }}: {{ x.message }}</li>
           </ul>
           <div v-if="e.family !== 'legacy'" class="cb-row">
-            <cdx-button size="small" :disabled="e.busy" @click="suggest(e)">空欄を補う候補を調べる</cdx-button>
+            <Btn small :disabled="e.busy" @click="suggest(e)">{{ e.busy ? '調べています…' : '空欄を補う候補を調べる' }}</Btn>
           </div>
-          <cdx-progress-bar v-if="e.busy" inline aria-label="取得中" />
           <span v-if="e.note" class="cb-subtle">{{ e.note }}</span>
           <div v-if="e.fills?.length" class="cb-stack">
-            <cdx-checkbox v-for="f in e.fills" :key="f.param.name" v-model="f.on">
+            <Choice v-for="f in e.fills" :key="f.param.name" v-model="f.on" type="checkbox">
               <span class="cb-mono">{{ f.param.name }}={{ f.param.value }}</span>
               <template #description>{{ f.kind === 'empty' ? '空欄に記入' : '引数を追加' }}</template>
-            </cdx-checkbox>
+            </Choice>
             <div class="cb-row">
-              <cdx-button size="small" action="progressive" weight="primary" @click="apply(e)">選んだ項目を記事に反映</cdx-button>
+              <Btn small variant="primary" :disabled="e.applying" @click="apply(e)">{{ e.applying ? '反映中…' : '選んだ項目を記事に反映' }}</Btn>
             </div>
           </div>
         </div>
       </li>
     </ul>
-    <cdx-message v-if="!loading && !entries.length && !error" type="notice" inline>
+    <Message v-if="!loading && !loaded && !error">
       ソース編集画面を開いた状態で「記事の出典を読み込む」を押すと、記事内の出典テンプレートを一覧し、エラーや空欄を確認できます。既存の値は書き換えません。
-    </cdx-message>
+    </Message>
+    <Message v-else-if="!loading && loaded && !entries.length">この記事には、Cite ○○ 系の出典テンプレートが見つかりませんでした。</Message>
   </div>
 </template>
