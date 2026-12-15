@@ -1,11 +1,11 @@
 # Citebridge — 作業メモ（Claude 向け）
 
-jawiki 向けの出典テンプレート生成 Chrome 拡張（WXT + Vue 3 + Codex + Dexie）。計画・進捗・未検証の点は docs/PLAN.md、使い方は README.md。
+jawiki 向けの出典テンプレート生成 Chrome 拡張（WXT + Vue 3 + Dexie。UI は自前の部品）。計画・進捗・未検証の点は docs/PLAN.md、使い方は README.md。
 
 ## 決まりごと
 - 応答・コメント・UI 文言は日本語。
 - **ウィキペディアへの保存は絶対に自動化しない**（挿入まで）。jawiki への書き込み系 API も呼ばない。読み取り（action=parse 等）は可。
-- UI は Codex のみ（@wikimedia/codex、デザイントークンは theme-wikimedia-ui.css）。React/MUI 等は使わない。
+- UI は外部ライブラリを使わず、src/ui/kit の自前部品（Btn・Field・TextInput・Select・Choice・Segmented・Tabs・Message・Chip・Disclosure・Toasts・Icon）と src/ui/base.css だけで作る（2026-12 に Codex から移行）。色・間隔は base.css の変数（ライト/ダーク対応）。画面は「作業 / 資料箱 / 記事の点検」の 3 タブ＋ヘッダーの設定。操作ボタンは作業画面の下に固定。通知は store.notify（同じ文言はまとめ、エラー以外は自動で消え、「元に戻す」を付けられる）。React/MUI 等は使わない。
 - テンプレートの引数は各モジュールの Whitelist（profiles.generated.json）を正とする。TemplateData は補助。
 - 変更後は `npm test`・`npm run compile` を通す。生成結果が変わる変更はゴールデン（tests/golden）を見直してから更新する。
 - Wikimedia API は連続アクセスで 429 になるので間隔を空ける。
@@ -35,7 +35,7 @@ jawiki 向けの出典テンプレート生成 Chrome 拡張（WXT + Vue 3 + Cod
    - issn= を出力する（NATIVE_IDS）。DOI があれば出さない（論文は DOI で特定済み）。
    - 雑誌の NCID は CiNii Research の opensearch/books?ncid= で引く（全文検索 opensearch/all では雑誌が上位に出ず「見つからない」になっていた）。雑誌レコード（resourceType「雑誌」）は 誌名=container・ISSN・NCID、題名は空（記事名は利用者が補う）、発行者は著者にしない、刊行期間（1976.3-2002.3）は日付にしない。
    - ISSN 入力: opensearch/books?issn= で雑誌を検索（同じ ISSN のサブシリーズが複数ある）。1 件ならそのまま、複数なら候補ボタン（ChooseEntryError、src/core/sources/choose.ts。コトバンクと共通）。NDL サーチの ISSN 検索は論文まで 1500 件返すので使わない。
-   - 取り込みの 3 種類（messages.ts の CaptureMode）: use=出典を作るだけ（サイドパネルのボタン。クリップボードにも一節にも保存しない。選択していた文と、コトバンクの他項目の候補を返す）／save=クリップボードに保存（右クリック「このページを取り込む」）／passage=保存＋選択範囲を一節に（右クリック「選択範囲を一節として保存」・ショートカット）。一節は savePassageText（同じ文は重ねない）。use で選んでいた文は、作成タブの「一節として保存」を押したときだけ一節になる。クリップボードの一節もメモも無い項目は「まとめて外す」で消せる（records は残る）。
+   - 取り込みの 3 種類（messages.ts の CaptureMode）: use=出典を作るだけ（サイドパネルのボタン。資料箱にも一節にも保存しない。選択していた文と、コトバンクの他項目の候補を返す）／save=資料箱に保存（右クリック「このページを資料箱に保存」）／passage=保存＋選択範囲を一節に（右クリック「選択範囲を一節として保存」・ショートカット）。一節は savePassageText（同じ文は重ねない）。use で選んでいた文は、作成タブの「一節として保存」を押したときだけ一節になる。資料箱の一節もメモも無い項目は「まとめて外す」で消せる（records は残る）。
    - サイドパネルのボタンからの取り込みで、許可が無いサイト（host_permissions 外。機関リポジトリなど）は許可ダイアログが要る。ダイアログはクリック直後に出さないと出ない/拒否扱いになるので、直近のアクティブタブの URL を覚えておいて await を挟まず request する。許可が無くて読めないときは、黙って Citoid に落とさずエラーで許可を促す。
 2. ~~実 API（JaLC・Crossref・CiNii・NDL）で取得を確認~~ → 済（2026-10-06）。Crossref（DOI 2 件）・CiNii（CRID/NAID/NCID）・NDL（ISBN/JPNO/書誌ID/記事索引）は実応答で出典が組み立つ。JaLC は実応答（curl）がフィクスチャと同じキー構成であることだけ確認（下記の環境事情で Node からは引けなかった）。見つけて直したこと:
    - NDL サーチの雑誌記事索引 R000000004-I{n} を ndlbib 扱いしていて、同じ番号の別の図書（R100000002-I{12桁}）を引いていた → IdType ndlarticle を新設。ndlbib は NDL の解決規則に合わせ、9 桁以上は図書（R100000002-I{そのまま}、0 埋めしない）、短い番号は記事索引。記事の NDLBibID（0 埋めなし）は {{国立国会図書館書誌ID}} で記事に解決されるのでそのまま出す。

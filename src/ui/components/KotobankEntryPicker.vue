@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { CdxAccordion, CdxButton, CdxMessage } from '@wikimedia/codex';
 import type { DetectedId } from '@/core/ids/types';
 import type { CiteRecord } from '@/core/model/record';
 import { sendToBackground, type KotobankEntryInfo } from '@/lib/messages';
+import Btn from '../kit/Btn.vue';
+import Disclosure from '../kit/Disclosure.vue';
+import Message from '../kit/Message.vue';
 
 /**
  * コトバンクは 1 ページに複数の辞書の項目が並ぶ。ページから取り込んだときにどの項目を使ったかを示し、
@@ -16,10 +18,10 @@ const busy = ref(false);
 const error = ref('');
 
 const FROM_TEXT: Record<KotobankEntryInfo['from'], string> = {
-  selection: '選択していた文のある項目',
-  url: 'URL の #w- で指定された項目',
-  viewport: '画面に見えていた項目',
-  manual: '選び直した項目',
+  selection: '選択していた文のある項目を使いました',
+  url: 'URL の #w- で指定された項目を使いました',
+  viewport: '画面に見えていた項目を使いました',
+  manual: '選び直した項目です',
 };
 
 const label = computed(() => props.entry.candidates.find((c) => c.extra?.wid === props.entry.wid)?.label ?? '');
@@ -42,16 +44,15 @@ async function pick(id: DetectedId) {
 
 <template>
   <div class="cb-stack">
-    <cdx-message type="notice" inline>
+    <Message>
       コトバンクの項目: {{ label || entry.wid }}
-      <span class="cb-subtle">（{{ entry.from === 'manual' ? FROM_TEXT.manual : `${FROM_TEXT[entry.from]}を使いました` }}）</span>
-    </cdx-message>
-    <cdx-accordion v-if="others.length">
-      <template #title>別の項目にする（このページに {{ entry.candidates.length }} 件）</template>
+      <span class="cb-subtle">（{{ FROM_TEXT[entry.from] }}）</span>
+    </Message>
+    <Disclosure v-if="others.length" :title="`別の項目にする（このページに ${entry.candidates.length} 件）`">
       <div class="cb-choices">
-        <cdx-button v-for="c in others" :key="c.extra?.wid" :disabled="busy" @click="pick(c)">{{ c.label }}</cdx-button>
+        <Btn v-for="c in others" :key="c.extra?.wid" :disabled="busy" @click="pick(c)">{{ c.label }}</Btn>
       </div>
-    </cdx-accordion>
-    <cdx-message v-if="error" type="error" inline>{{ error }}</cdx-message>
+    </Disclosure>
+    <Message v-if="error" kind="error">{{ error }}</Message>
   </div>
 </template>

@@ -108,6 +108,9 @@ await wiki.waitForTimeout(800);
 
 const panel = await ctx.newPage();
 panel.on('pageerror', (e) => pageErrors.push(e.message));
+// 実際のサイドパネルは 320〜400px ほどの幅。PANEL_WIDTH=340 のように指定すると、その幅で画面を確認できる
+if (process.env.PANEL_WIDTH) await panel.setViewportSize({ width: Number(process.env.PANEL_WIDTH), height: 800 });
+if (process.env.PANEL_DARK) await panel.emulateMedia({ colorScheme: 'dark' }); // ダークモードの見た目の確認用
 await panel.goto(`chrome-extension://${extId}/sidepanel.html`);
 await panel.waitForSelector('text=識別子または URL');
 await shot(panel, '1-empty');
@@ -115,9 +118,9 @@ await shot(panel, '1-empty');
 // 1) DOI から取得して生成
 await panel.fill('input[placeholder^="例"]', '10.20645/00000025');
 await panel.click('button:has-text("取得")');
-await panel.waitForSelector('textarea.cdx-text-area__textarea >> nth=0', { timeout: 15000 }).catch(() => {});
+await panel.waitForSelector('textarea.cb-code >> nth=0', { timeout: 15000 }).catch(() => {});
 await panel.waitForTimeout(1500);
-const wt = await panel.locator('.cb-code textarea').inputValue().catch((e) => 'ERR ' + e.message);
+const wt = await panel.locator('textarea.cb-code').inputValue().catch((e) => 'ERR ' + e.message);
 assert.match(wt, /^\{\{Cite journal ja \|last1=近藤 \|first1=哲 \|title=漱石とハーンの神秘主義 .*\|doi=10\.20645\/00000025/);
 await shot(panel, '2-generated');
 
@@ -144,16 +147,17 @@ const art = await panel.evaluate(async () => {
 });
 assert.ok(art?.startsWith('https://ja.wikipedia.org/'));
 
-// 4) クリップボード保存と一覧
+// 4) 資料箱への保存と一覧
 await panel.bringToFront();
-await panel.click('button:has-text("クリップボードに保存")');
+await panel.click('button:has-text("資料箱に保存")');
 await panel.waitForTimeout(300);
-await panel.click('.cdx-tabs__list >> text=クリップボード');
+await panel.click('[role=tab]:has-text("資料箱")');
 await panel.waitForTimeout(500);
 await shot(panel, '3-clipboard');
-await panel.click('.cdx-tabs__list >> text=設定');
+await panel.click('button:has-text("設定")');
 await panel.waitForTimeout(300);
 await shot(panel, '4-settings');
+await panel.click('button:has-text("戻る")');
 
 // 5) ポップアップ
 const popup = await ctx.newPage();
@@ -163,7 +167,7 @@ await popup.goto(`chrome-extension://${extId}/popup.html`);
 await popup.fill('input[placeholder^="例"]', 'https://cir.nii.ac.jp/crid/1390853649708396416');
 await popup.click('button:has-text("取得")');
 await popup.waitForTimeout(2000);
-const pw = await popup.locator('.cb-code textarea').inputValue();
+const pw = await popup.locator('textarea.cb-code').inputValue();
 assert.ok(pw.includes('|crid=1390853649708396416') && pw.includes('{{国立国会図書館書誌ID|4196074}}'), 'CRID から CiNii と JaLC を照合');
 // 2回目の JaLC 取得はキャッシュから（ネットワークに出ない）
 assert.equal(requested.filter((u) => u.includes('japanlinkcenter')).length, 1);
@@ -188,7 +192,7 @@ await panel.waitForTimeout(300);
 await panel.click('button:has-text("この一節で出典を作る")');
 await panel.waitForTimeout(500);
 assert.match(
-  await panel.locator('.cb-code textarea').inputValue(),
+  await panel.locator('textarea.cb-code').inputValue(),
   /^\{\{Cite news ja \|title=綿業の不振 \|newspaper=大阪朝日新聞 \|page=2 \|date=1930-05-03 \|url=https:\/\/hdl\.handle\.net\/20\.500\.14094\/0100012345 \|access-date=\d{4}-\d{2}-\d{2} \|via=神戸大学経済経営研究所 新聞記事文庫\}\}$/,
 );
 await shot(panel, '7-from-passage');
@@ -238,7 +242,7 @@ await kb.evaluate(() => getSelection().removeAllRanges());
 c = await capKb('use');
 assert.equal(c.recordKey, 'kotobank:平野郷-864282#w-3354299', 'URL の #w- を使う');
 assert.equal(c.entry?.from, 'url', '決め手が URL だと伝える');
-// e) 出典を作るだけ（use）では、クリップボードにも一節にも入らない。選択していた文と、同じページの他の項目の候補は返す
+// e) 出典を作るだけ（use）では、資料箱にも一節にも入らない。選択していた文と、同じページの他の項目の候補は返す
 const idbAll = (store) =>
   panel.evaluate(
     (st) =>
@@ -253,7 +257,7 @@ const idbAll = (store) =>
       }),
     store,
   );
-assert.equal((await idbAll('clips')).some((x) => x.recordKey.startsWith('kotobank:')), false, 'use ではクリップボードに入らない');
+assert.equal((await idbAll('clips')).some((x) => x.recordKey.startsWith('kotobank:')), false, 'use では資料箱に入らない');
 assert.equal((await idbAll('passages')).some((x) => x.recordKey.startsWith('kotobank:')), false, 'use では選択範囲を一節にしない');
 await selectIn('article.sekaidaihyakka section.description p');
 c = await capKb('use');
@@ -272,14 +276,14 @@ assert.ok((await idbAll('clips')).some((x) => x.recordKey === 'kotobank:平野�
 await kb.close();
 // d) サイドパネルに #w- なしの URL を入れると、辞書名つきの候補が出る
 await panel.bringToFront();
-await panel.click('.cdx-tabs__list >> text=作成'); // 取り込むとクリップボードのタブに移っている
+await panel.click('[role=tab]:has-text("作業")'); // 保存するとタブが資料箱に移っている
 await panel.fill('input[placeholder^="例"]', KB);
 await panel.click('button:has-text("取得")');
 await panel.waitForSelector('button:has-text("改訂新版 世界大百科事典（脇田 修）")', { timeout: 15000 });
 await shot(panel, '7b-kotobank-candidates');
 await panel.click('button:has-text("改訂新版 世界大百科事典（脇田 修）")');
 await panel.waitForTimeout(800);
-const kbWt = await panel.locator('.cb-code textarea').inputValue();
+const kbWt = await panel.locator('textarea.cb-code').inputValue();
 assert.match(kbWt, /^\{\{Cite encyclopedia ja \|last1=脇田 \|first1=修 \|title=平野郷 \|encyclopedia=改訂新版 世界大百科事典 \|publisher=平凡社 \|url=https:\/\/kotobank\.jp\/word\/%E5%B9%B3%E9%87%8E%E9%83%B7-864282#w-1199559 \|access-date=\d{4}-\d{2}-\d{2} \|via=コトバンク\}\}$/);
 await shot(panel, '7c-kotobank');
 
@@ -307,9 +311,20 @@ assert.equal(repoRec.ids.issn, '0385-8642');
 assert.deepEqual(repoRec.authors.map((a) => a.family), ['白木', '辻野', '青木'], '3 表記を 1 人にまとめる');
 await repo.close();
 
+// 6d) 識別子が無い資料を手入力で作る
+await panel.bringToFront();
+await panel.click('[role=tab]:has-text("作業")');
+await panel.click('button:has-text("手入力で作る")');
+await panel.waitForSelector('textarea.cb-code');
+await panel.locator('summary:has-text("書誌情報を直す")').click();
+await panel.getByLabel('題名', { exact: true }).fill('手で入れた題名');
+await panel.getByLabel('題名', { exact: true }).press('Tab');
+await panel.waitForTimeout(300);
+assert.match(await panel.locator('textarea.cb-code').inputValue(), /title=手で入れた題名/, '手入力した題名がウィキテキストに入る');
+
 // 7) 記事の出典タブ：wiki タブを前面にして読み込み、空欄補完
 await wiki.bringToFront();
-await panel.click('.cdx-tabs__list >> text=記事の出典');
+await panel.click('[role=tab]:has-text("記事の点検")');
 await panel.click('button:has-text("記事の出典を読み込む")');
 await panel.waitForTimeout(800);
 await panel.locator('button:has-text("空欄を補う候補を調べる")').first().click();

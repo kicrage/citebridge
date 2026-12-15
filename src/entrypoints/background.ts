@@ -61,7 +61,7 @@ async function capture(tabId: number, tab: { url?: string; title?: string } | un
     if (!(await browser.permissions.contains({ origins: [origin] })))
       return {
         ok: false,
-        error: `このサイト（${new URL(tab.url).host}）のページを読む許可がありません。サイドパネルの「閲覧中のページから出典を作る」で表示される許可を承認するか、ページ上で右クリック →「このページを出典クリップボードに取り込む」を使ってください`,
+        error: `このサイト（${new URL(tab.url).host}）のページを読む許可がありません。サイドパネルの「閲覧中のページから出典を作る」で表示される許可を承認するか、ページ上で右クリック →「このページを資料箱に保存」を使ってください`,
       };
     snap = { url: tab.url, title: tab.title ?? '', metas: [], jsonLd: [], selection: selectionText ?? '' };
     injected = false;
@@ -99,7 +99,7 @@ async function capture(tabId: number, tab: { url?: string; title?: string } | un
 
   const text = (snap.selection || selectionText || '').trim();
 
-  // 出典を作るだけのとき（サイドパネルのボタン）は、クリップボードにも一節にも入れない。
+  // 出典を作るだけのとき（サイドパネルのボタン）は、資料箱にも一節にも入れない。
   // 取り込むたびに溜まっていくのを防ぐ。保存したいときは利用者が明示的に選ぶ
   if (mode === 'use') {
     let entry: KotobankEntryInfo | undefined;
@@ -129,7 +129,7 @@ function openPanel(windowId?: number) {
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.create({ id: MENU_PASSAGE, title: '選択範囲を一節として保存', contexts: ['selection'] });
-    browser.contextMenus.create({ id: MENU_PAGE, title: 'このページを出典クリップボードに取り込む', contexts: ['page'] });
+    browser.contextMenus.create({ id: MENU_PAGE, title: 'このページを資料箱に保存', contexts: ['page'] });
     purgeExpiredRaw().catch(() => undefined);
   });
 

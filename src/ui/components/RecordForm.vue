@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { reactive, watch } from 'vue';
-import { CdxField, CdxSelect, CdxTextArea, CdxTextInput } from '@wikimedia/codex';
 import type { CiteRecord, Multilingual, Name, WorkType } from '@/core/model/record';
 import { pick } from '@/core/model/record';
 import { formatDate, parseDate } from '@/core/transforms/dates';
 import { parseName } from '@/core/transforms/names';
 import { TYPE_LABELS } from '../labels';
+import Field from '../kit/Field.vue';
+import Select from '../kit/Select.vue';
+import TextArea from '../kit/TextArea.vue';
+import TextInput from '../kit/TextInput.vue';
 
 /** 表示中のレコード（overrides 適用済み） */
 const props = defineProps<{ record: CiteRecord }>();
@@ -87,50 +90,39 @@ function commitDate() {
   if (draft.date.trim() !== cur) emit('patch', { issued: parseDate(draft.date) });
 }
 
-function onType(v: string | number | null) {
+function onType(v: string | null | undefined) {
   if (v && v !== props.record.type) emit('patch', { type: v as WorkType });
 }
 </script>
 
 <template>
   <div class="cb-stack">
-    <cdx-field>
-      <template #label>資料種別</template>
-      <cdx-select :selected="record.type" :menu-items="typeItems" @update:selected="onType" />
-    </cdx-field>
-    <cdx-field>
-      <template #label>題名</template>
-      <cdx-text-input v-model="draft.title" @blur="commitMulti('title')" />
-    </cdx-field>
-    <cdx-field optional>
-      <template #label>副題</template>
-      <cdx-text-input v-model="draft.subtitle" @blur="commitMulti('subtitle')" />
-    </cdx-field>
-    <cdx-field optional>
-      <template #label>収録誌・収録書</template>
-      <cdx-text-input v-model="draft.container" @blur="commitMulti('container')" />
-    </cdx-field>
-    <cdx-field>
-      <template #label>著者</template>
-      <template #description>1行に1人。「姓, 名」で姓と名を分けます。団体名や分けない名前はそのまま</template>
-      <cdx-text-area v-model="draft.authors" autosize :rows="2" @blur="commitPeople('authors')" />
-    </cdx-field>
-    <cdx-field optional>
-      <template #label>編者</template>
-      <cdx-text-area v-model="draft.editors" autosize :rows="1" @blur="commitPeople('editors')" />
-    </cdx-field>
-    <cdx-field optional>
-      <template #label>訳者</template>
-      <cdx-text-area v-model="draft.translators" autosize :rows="1" @blur="commitPeople('translators')" />
-    </cdx-field>
-    <cdx-field>
-      <template #label>発行日</template>
-      <template #description>1990-04、1990年4月、昭和12年5月 などで入力できます</template>
-      <cdx-text-input v-model="draft.date" @blur="commitDate" />
-    </cdx-field>
-    <cdx-field v-for="[f, label] in PLAIN" :key="f" optional>
-      <template #label>{{ label }}</template>
-      <cdx-text-input v-model="draft[f]" @blur="commitPlain(f)" />
-    </cdx-field>
+    <Field label="資料種別">
+      <Select :model-value="record.type" :items="typeItems" @update:model-value="onType" />
+    </Field>
+    <Field label="題名">
+      <TextInput v-model="draft.title" @blur="commitMulti('title')" />
+    </Field>
+    <Field label="副題" optional>
+      <TextInput v-model="draft.subtitle" @blur="commitMulti('subtitle')" />
+    </Field>
+    <Field label="収録誌・収録書" optional>
+      <TextInput v-model="draft.container" @blur="commitMulti('container')" />
+    </Field>
+    <Field label="著者" description="1行に1人。「姓, 名」で姓と名を分けます。団体名や分けない名前はそのまま">
+      <TextArea v-model="draft.authors" rows="2" @blur="commitPeople('authors')" />
+    </Field>
+    <Field label="編者" optional>
+      <TextArea v-model="draft.editors" rows="1" @blur="commitPeople('editors')" />
+    </Field>
+    <Field label="訳者" optional>
+      <TextArea v-model="draft.translators" rows="1" @blur="commitPeople('translators')" />
+    </Field>
+    <Field label="発行日" description="1990-04、1990年4月、昭和12年5月 などで入力できます">
+      <TextInput v-model="draft.date" @blur="commitDate" />
+    </Field>
+    <Field v-for="[f, label] in PLAIN" :key="f" :label="label" optional>
+      <TextInput v-model="draft[f]" @blur="commitPlain(f)" />
+    </Field>
   </div>
 </template>

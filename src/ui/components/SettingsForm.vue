@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { CdxButton, CdxField, CdxIcon, CdxRadio, CdxTextInput, CdxToggleSwitch } from '@wikimedia/codex';
-import { cdxIconDownload, cdxIconUpload } from '@wikimedia/codex-icons';
 import { PROFILE_INFO } from '@/core/templates/profiles';
 import { db, exportData, importData } from '@/db/dexie';
 import { modeItems } from '../labels';
 import { notify, settings } from '../store';
+import Btn from '../kit/Btn.vue';
+import Choice from '../kit/Choice.vue';
+import Field from '../kit/Field.vue';
+import Icon from '../kit/Icon.vue';
+import TextInput from '../kit/TextInput.vue';
 
 const familyItems = [
   { value: 'auto', label: '記事に合わせる（記事内で多い方）' },
@@ -53,66 +56,59 @@ async function doImport(ev: Event) {
 }
 
 async function clearCache() {
+  const n = await db.raw.count();
   await db.raw.clear();
-  notify('取得結果のキャッシュを消しました');
+  notify(`取得結果のキャッシュ ${n} 件を消しました（次の取得は通信し直します）`);
 }
 </script>
 
 <template>
   <div class="cb-stack">
-    <cdx-field is-fieldset>
-      <template #label>テンプレートの系統</template>
-      <cdx-radio v-for="i in familyItems" :key="i.value" v-model="settings.family" name="family" :input-value="i.value">{{ i.label }}</cdx-radio>
-    </cdx-field>
-    <cdx-field v-if="settings.family === 'auto'" is-fieldset>
-      <template #label>記事に出典が無いとき</template>
-      <cdx-radio v-model="settings.defaultFamily" name="defaultFamily" input-value="ja">Cite ○○ ja</cdx-radio>
-      <cdx-radio v-model="settings.defaultFamily" name="defaultFamily" input-value="2">Cite ○○2</cdx-radio>
-    </cdx-field>
-    <cdx-field is-fieldset>
-      <template #label>一節の使い方（既定）</template>
-      <template #description>挿入するときに個別に変えられます</template>
-      <cdx-radio v-for="i in modeItems" :key="i.value" v-model="settings.passageMode" name="mode" :input-value="i.value">{{ i.label }}</cdx-radio>
-    </cdx-field>
-    <cdx-field is-fieldset>
-      <template #label>著者名</template>
-      <cdx-radio v-model="settings.nameStyle" name="names" input-value="last-first">last= と first= に分ける</cdx-radio>
-      <cdx-radio v-model="settings.nameStyle" name="names" input-value="author">author= に「姓 名」</cdx-radio>
-    </cdx-field>
-    <cdx-field is-fieldset>
-      <template #label>日付</template>
-      <cdx-radio v-model="settings.dateStyle" name="date" input-value="iso">2024-05-01</cdx-radio>
-      <cdx-radio v-model="settings.dateStyle" name="date" input-value="ja">2024年5月1日</cdx-radio>
-    </cdx-field>
-    <cdx-field is-fieldset>
-      <template #label>書式</template>
-      <cdx-radio v-for="i in layoutItems" :key="i.value" v-model="settings.layout" name="layout" :input-value="i.value">{{ i.label }}</cdx-radio>
-    </cdx-field>
-    <cdx-field>
-      <template #label>和文の本題と副題のつなぎ</template>
-      <cdx-text-input v-model="settings.subtitleJoinJa" />
-    </cdx-field>
-    <cdx-toggle-switch v-model="settings.urlWithId">DOI・CRID などがあっても url= を書く</cdx-toggle-switch>
-    <cdx-field is-fieldset>
-      <template #label>ref=（Sfn から参照するためのアンカー）</template>
-      <template #description>図書・論文などで、著者と年から自動で作られるアンカーと Sfn のキーが違うときは、どれを選んでも付けます</template>
-      <cdx-radio v-model="sfnRefMode" name="sfnRef" input-value="needed">自動で作られないときだけ付ける（推奨）</cdx-radio>
-      <cdx-radio v-model="sfnRefMode" name="sfnRef" input-value="always">図書・論文などには常に付ける（同じ値だとメンテナンスカテゴリに入る）</cdx-radio>
-      <cdx-radio v-model="sfnRefMode" name="sfnRef" input-value="never">Sfn 形式のとき以外は付けない</cdx-radio>
-    </cdx-field>
-    <cdx-toggle-switch v-model="settings.accessDate">url= を書くときに access-date= を付ける</cdx-toggle-switch>
-    <cdx-field optional>
-      <template #label>連絡先メールアドレス（Crossref 用）</template>
-      <template #description>Crossref の推奨に従い、問い合わせ先として API 要求に付けます。外部にはこれ以外の用途で送りません</template>
-      <cdx-text-input v-model="settings.mailto" input-type="email" />
-    </cdx-field>
+    <Field label="テンプレートの系統" group>
+      <Choice v-for="i in familyItems" :key="i.value" v-model="settings.family" type="radio" name="family" :value="i.value">{{ i.label }}</Choice>
+    </Field>
+    <Field v-if="settings.family === 'auto'" label="記事に出典が無いとき" group>
+      <Choice v-model="settings.defaultFamily" type="radio" name="defaultFamily" value="ja">Cite ○○ ja</Choice>
+      <Choice v-model="settings.defaultFamily" type="radio" name="defaultFamily" value="2">Cite ○○2</Choice>
+    </Field>
+    <Field label="一節の使い方（既定）" description="挿入するときに個別に変えられます" group>
+      <Choice v-for="i in modeItems" :key="i.value" v-model="settings.passageMode" type="radio" name="mode" :value="i.value">{{ i.label }}</Choice>
+    </Field>
+    <Field label="著者名" group>
+      <Choice v-model="settings.nameStyle" type="radio" name="names" value="last-first">last= と first= に分ける</Choice>
+      <Choice v-model="settings.nameStyle" type="radio" name="names" value="author">author= に「姓 名」</Choice>
+    </Field>
+    <Field label="日付" group>
+      <Choice v-model="settings.dateStyle" type="radio" name="date" value="iso">2024-05-01</Choice>
+      <Choice v-model="settings.dateStyle" type="radio" name="date" value="ja">2024年5月1日</Choice>
+    </Field>
+    <Field label="書式" group>
+      <Choice v-for="i in layoutItems" :key="i.value" v-model="settings.layout" type="radio" name="layout" :value="i.value">{{ i.label }}</Choice>
+    </Field>
+    <Field label="和文の本題と副題のつなぎ">
+      <TextInput v-model="settings.subtitleJoinJa" />
+    </Field>
+    <Choice v-model="settings.urlWithId" type="switch">DOI・CRID などがあっても url= を書く</Choice>
+    <Field
+      label="ref=（Sfn から参照するためのアンカー）"
+      description="図書・論文などで、著者と年から自動で作られるアンカーと Sfn のキーが違うときは、どれを選んでも付けます"
+      group
+    >
+      <Choice v-model="sfnRefMode" type="radio" name="sfnRef" value="needed">自動で作られないときだけ付ける（推奨）</Choice>
+      <Choice v-model="sfnRefMode" type="radio" name="sfnRef" value="always">図書・論文などには常に付ける（同じ値だとメンテナンスカテゴリに入る）</Choice>
+      <Choice v-model="sfnRefMode" type="radio" name="sfnRef" value="never">Sfn 形式のとき以外は付けない</Choice>
+    </Field>
+    <Choice v-model="settings.accessDate" type="switch">url= を書くときに access-date= を付ける</Choice>
+    <Field label="連絡先メールアドレス（Crossref 用）" description="Crossref の推奨に従い、問い合わせ先として API 要求に付けます。外部にはこれ以外の用途で送りません" optional>
+      <TextInput v-model="settings.mailto" type="email" />
+    </Field>
 
     <h2 class="cb-section-title">データ</h2>
     <div class="cb-row">
-      <cdx-button @click="doExport"><cdx-icon :icon="cdxIconDownload" />書き出す</cdx-button>
-      <cdx-button @click="fileInput?.click()"><cdx-icon :icon="cdxIconUpload" />読み込む</cdx-button>
+      <Btn @click="doExport"><Icon name="download" />書き出す</Btn>
+      <Btn @click="fileInput?.click()"><Icon name="upload" />読み込む</Btn>
       <input ref="fileInput" type="file" accept="application/json" hidden @change="doImport" />
-      <cdx-button weight="quiet" @click="clearCache">キャッシュを消す</cdx-button>
+      <Btn variant="quiet" @click="clearCache">キャッシュを消す</Btn>
     </div>
     <p class="cb-subtle">
       テンプレート定義: {{ PROFILE_INFO.wiki }}（{{ PROFILE_INFO.generatedAt.slice(0, 10) }} 取得）。
