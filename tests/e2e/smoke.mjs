@@ -322,6 +322,48 @@ await panel.getByLabel('題名', { exact: true }).press('Tab');
 await panel.waitForTimeout(300);
 assert.match(await panel.locator('textarea.cb-code').inputValue(), /title=手で入れた題名/, '手入力した題名がウィキテキストに入る');
 
+// 6e) ウィキテキストを手で書き換えているとき、別の出典に切り替える前に確認する
+const code = panel.locator('textarea.cb-code');
+await code.fill('{{Cite web |title=手で書いた}}');
+let dialogMessage = '';
+panel.once('dialog', (d) => { dialogMessage = d.message(); d.dismiss(); });
+await panel.click('button:has-text("手入力で作る")');
+await panel.waitForTimeout(300);
+assert.match(dialogMessage, /手で書き換えた内容/, '手編集があると確認が出る');
+assert.equal(await code.inputValue(), '{{Cite web |title=手で書いた}}', '取り消せば手編集が残る');
+panel.once('dialog', (d) => d.accept());
+await panel.click('button:has-text("手入力で作る")');
+await panel.waitForTimeout(300);
+assert.ok(!(await code.inputValue()).includes('手で書いた'), '了承すれば切り替わる');
+// 手編集が無ければ確認は出ない
+let asked = false;
+const noAsk = () => { asked = true; };
+panel.on('dialog', noAsk);
+await panel.click('button:has-text("手入力で作る")');
+await panel.waitForTimeout(300);
+panel.off('dialog', noAsk);
+assert.equal(asked, false, '手編集が無いときは確認しない');
+
+// 6f) 最近使った資料: 資料箱に入れていなくても、さっき作った出典に戻れる
+const recent = panel.locator('section[aria-labelledby="cb-recent-h"]');
+await recent.waitFor();
+await shot(panel, '6f-recent');
+assert.ok((await recent.locator('li').count()) >= 2 && (await recent.locator('li').count()) <= 6, '最近使った資料は 6 件まで');
+await recent.locator('li').first().getByRole('button', { name: /出典を作る/ }).click();
+await panel.waitForTimeout(500);
+assert.match(await code.inputValue(), /平野郷/, '最近使った資料から開ける');
+
+// 6g) サイドパネルは自分のウィンドウのタブだけを対象にする（別のウィンドウに移っても挿入先は変わらない）
+await wiki.bringToFront();
+await panel.click('button[aria-label="編集画面の状態を更新"]');
+await panel.locator('.k-chip:has-text("編集中")').waitFor();
+const otherWindow = await panel.evaluate(async () => (await chrome.windows.create({ url: 'https://da.lib.kobe-u.ac.jp/da/np/0100012345/', focused: true })).id);
+await panel.waitForTimeout(1500);
+await panel.click('button[aria-label="編集画面の状態を更新"]');
+await panel.waitForTimeout(800);
+assert.ok(await panel.locator('.k-chip:has-text("編集中")').isVisible(), '別のウィンドウを操作しても、パネルの対象は変わらない');
+await panel.evaluate((id) => chrome.windows.remove(id), otherWindow);
+
 // 7) 記事の出典タブ：wiki タブを前面にして読み込み、空欄補完
 await wiki.bringToFront();
 await panel.click('[role=tab]:has-text("記事の点検")');

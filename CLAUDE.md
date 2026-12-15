@@ -5,7 +5,7 @@ jawiki 向けの出典テンプレート生成 Chrome 拡張（WXT + Vue 3 + Dex
 ## 決まりごと
 - 応答・コメント・UI 文言は日本語。
 - **ウィキペディアへの保存は絶対に自動化しない**（挿入まで）。jawiki への書き込み系 API も呼ばない。読み取り（action=parse 等）は可。
-- UI は外部ライブラリを使わず、src/ui/kit の自前部品（Btn・Field・TextInput・Select・Choice・Segmented・Tabs・Message・Chip・Disclosure・Toasts・Icon）と src/ui/base.css だけで作る（2026-12 に Codex から移行）。色・間隔は base.css の変数（ライト/ダーク対応）。画面は「作業 / 資料箱 / 記事の点検」の 3 タブ＋ヘッダーの設定。操作ボタンは作業画面の下に固定。通知は store.notify（同じ文言はまとめ、エラー以外は自動で消え、「元に戻す」を付けられる）。React/MUI 等は使わない。
+- UI は外部ライブラリを使わず、src/ui/kit の自前部品（Btn・Field・TextInput・Select・Choice・Segmented・Tabs・Message・Chip・Disclosure・Toasts・Icon）と src/ui/base.css だけで作る（2026-12 に Codex から移行）。色・間隔は base.css の変数（ライト/ダーク対応）。画面は「作業 / 資料箱 / 記事の点検」の 3 タブ＋ヘッダーの設定。操作ボタンは作業画面の下に固定。手で書き換えたウィキテキストがある間は store.editorDirty が true になり、App.vue の confirmReplace が切替前に確認する。作業画面の下に RecentList（records を updatedAt 順に 6 件。資料箱に入れていなくても戻れる）。サイドパネルは起動時に wiki-client の pinToOwnWindow で自分のウィンドウを固定し、activeTab と tabs のイベントはそのウィンドウだけを見る（実機のサイドパネルで windows.getCurrent が自ウィンドウを返すことは未確認。取れなければ従来の lastFocusedWindow）。通知は store.notify（同じ文言はまとめ、エラー以外は自動で消え、「元に戻す」を付けられる）。React/MUI 等は使わない。
 - テンプレートの引数は各モジュールの Whitelist（profiles.generated.json）を正とする。TemplateData は補助。
 - 変更後は `npm test`・`npm run compile` を通す。生成結果が変わる変更はゴールデン（tests/golden）を見直してから更新する。
 - Wikimedia API は連続アクセスで 429 になるので間隔を空ける。

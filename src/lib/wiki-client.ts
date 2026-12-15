@@ -1,7 +1,23 @@
 import type { WikiRequest, WikiResponse, WikiStatus } from './messages';
 
+/** サイドパネルが属するウィンドウ。決まっていれば、他のウィンドウを操作してもこちらの対象は変わらない */
+let pinnedWindowId: number | undefined;
+
+/** サイドパネルを開いたウィンドウに、対象のタブを固定する。取れないときは従来どおり「最後に操作したウィンドウ」を使う */
+export async function pinToOwnWindow(): Promise<number | undefined> {
+  try {
+    pinnedWindowId = (await browser.windows.getCurrent()).id;
+  } catch {
+    pinnedWindowId = undefined;
+  }
+  return pinnedWindowId;
+}
+
+/** このパネルのウィンドウで起きたタブの出来事か（固定していないときは、すべて対象とする） */
+export const isOwnWindow = (windowId: number | undefined) => pinnedWindowId === undefined || windowId === undefined || windowId === pinnedWindowId;
+
 export async function activeTab() {
-  const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+  const [tab] = await browser.tabs.query(pinnedWindowId !== undefined ? { active: true, windowId: pinnedWindowId } : { active: true, lastFocusedWindow: true });
   return tab;
 }
 

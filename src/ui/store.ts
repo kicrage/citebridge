@@ -52,6 +52,9 @@ export const current = reactive<{
   entry?: KotobankEntryInfo;
 }>({});
 
+/** ウィキテキストを手で書き換えていて、まだ挿入もコピーもしていない（別の出典に切り替えると失われる） */
+export const editorDirty = ref(false);
+
 export interface Notice {
   id: number;
   type: 'notice' | 'success' | 'warning' | 'error';

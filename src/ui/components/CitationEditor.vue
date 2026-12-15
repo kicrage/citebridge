@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { applyOverrides } from '@/core/merge/merge';
 import type { Passage, PassageMode } from '@/core/model/passage';
 import type { CiteRecord, SourceId } from '@/core/model/record';
@@ -13,7 +13,7 @@ import { parseTemplateAt } from '@/core/wikitext/template';
 import { addClip, db, savePassageText } from '@/db/dexie';
 import { wikiInsert } from '@/lib/wiki-client';
 import { SOURCE_LABELS, TYPE_LABELS, modeItems } from '../labels';
-import { article, copyText, current, notify, settings } from '../store';
+import { article, copyText, current, editorDirty, notify, settings } from '../store';
 import Btn from '../kit/Btn.vue';
 import Chip from '../kit/Chip.vue';
 import Disclosure from '../kit/Disclosure.vue';
@@ -54,6 +54,12 @@ watch(
   { immediate: true },
 );
 watch(() => settings.value.passageMode, (m) => (mode.value = m));
+
+// 手で書き換えた内容は保存されない。切り替え前に確認できるよう、親に知らせる（ポップアップは対象外）
+if (!props.compact) {
+  watch(() => manual.value !== null, (dirty) => (editorDirty.value = dirty), { immediate: true });
+  onBeforeUnmount(() => (editorDirty.value = false));
+}
 
 const effective = computed(() => applyOverrides(props.record, overrides.value));
 
