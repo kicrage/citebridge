@@ -11,6 +11,7 @@ import ArticleRefs from '@/ui/components/ArticleRefs.vue';
 import CitationEditor from '@/ui/components/CitationEditor.vue';
 import ClipboardList from '@/ui/components/ClipboardList.vue';
 import IdInput from '@/ui/components/IdInput.vue';
+import KotobankEntryPicker from '@/ui/components/KotobankEntryPicker.vue';
 import SettingsForm from '@/ui/components/SettingsForm.vue';
 import { article, current, dismiss, notices, notify, refreshArticle } from '@/ui/store';
 
@@ -21,6 +22,8 @@ const focus = ref<{ recordKey: string; passageId?: string }>();
 function onResolved(record: CiteRecord, errs: { source: string; message: string }[]) {
   current.record = record;
   current.passage = undefined;
+  current.selection = undefined;
+  current.entry = undefined;
   errors.value = errs;
 }
 
@@ -28,8 +31,19 @@ function useStored(stored: StoredRecord, passage?: Passage) {
   // overrides は CitationEditor が DB から読み直すので、元のレコードを渡す
   current.record = stored.record;
   current.passage = passage;
+  current.selection = undefined;
+  current.entry = undefined;
   errors.value = stored.errors ?? [];
   tab.value = 'create';
+}
+
+/** コトバンクで、使う辞書の項目を選び直した */
+function onPickEntry(record: CiteRecord, errs: { source: string; message: string }[], wid: string) {
+  const entry = current.entry && { ...current.entry, wid, from: 'manual' as const };
+  const selection = current.selection && { ...current.selection, recordKey: record.key };
+  onResolved(record, errs);
+  current.entry = entry;
+  current.selection = selection;
 }
 
 const capturing = ref(false);
@@ -52,14 +66,16 @@ async function captureActive() {
     if (asked) await asked;
     // キャッシュと実際のタブが違っていたときは、改めて求める
     if (origin && origin !== cachedOrigin) await browser.permissions.request({ origins: [origin] }).catch(() => false);
-    const r = await sendToBackground({ type: 'capture-tab', tabId: t.id, withSelection: true });
+    // 出典を作るためだけに読む。クリップボードには入れない（保存は「クリップボードに保存」を押したときだけ）
+    const r = await sendToBackground({ type: 'capture-tab', tabId: t.id, mode: 'use' });
     if (!r.ok) throw new Error(r.error);
     const stored = await db.records.get(r.recordKey);
     if (stored) {
-      const passage = r.passageId ? await db.passages.get(r.passageId) : undefined;
-      useStored(stored, passage);
+      useStored(stored);
+      if (r.selection) current.selection = { ...r.selection, recordKey: r.recordKey };
+      current.entry = r.entry;
     }
-    notify('閲覧中のページを出典クリップボードに取り込みました');
+    notify('閲覧中のページから出典を作りました');
   } catch (e: any) {
     notify(String(e?.message ?? e), 'error');
   } finally {
@@ -67,7 +83,7 @@ async function captureActive() {
   }
 }
 
-/** 右クリックやショートカットで取り込んだら、クリップボードを開いてページ番号の入力を促す */
+/** 右クリックやショートカットで保存したら、クリップボードを開いてページ番号の入力を促す */
 const onStorage = (changes: Record<string, { newValue?: any }>, area: string) => {
   if (area !== 'local' || !changes.focus?.newValue) return;
   focus.value = changes.focus.newValue;
@@ -131,9 +147,10 @@ onUnmounted(() => {
           <id-input @resolved="onResolved" />
           <div class="cb-row">
             <cdx-button weight="quiet" :disabled="capturing" @click="captureActive">
-              <cdx-icon :icon="cdxIconDownload" />閲覧中のページから取り込む
+              <cdx-icon :icon="cdxIconDownload" />閲覧中のページから出典を作る
             </cdx-button>
           </div>
+          <kotobank-entry-picker v-if="current.entry" :entry="current.entry" @picked="onPickEntry" />
           <citation-editor v-if="current.record" :record="current.record" :passage="current.passage" :source-errors="errors" />
         </div>
       </cdx-tab>

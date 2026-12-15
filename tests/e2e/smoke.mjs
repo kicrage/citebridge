@@ -174,7 +174,7 @@ const np = await ctx.newPage();
 await np.goto('https://da.lib.kobe-u.ac.jp/da/np/0100012345/');
 await np.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.getElementById('t')); getSelection().addRange(r); });
 const npTab = await panel.evaluate(async () => (await chrome.tabs.query({ url: 'https://da.lib.kobe-u.ac.jp/*' }))[0].id);
-const cap = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'capture-tab', tabId: id, withSelection: true }), npTab);
+const cap = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'capture-tab', tabId: id, mode: 'passage' }), npTab);
 assert.equal(cap.ok, true);
 assert.equal(cap.recordKey, 'kobenp:0100012345');
 assert.ok(cap.passageId);
@@ -198,7 +198,7 @@ const KB = 'https://kotobank.jp/word/%E5%B9%B3%E9%87%8E%E9%83%B7-864282';
 const kb = await ctx.newPage();
 await kb.goto(KB);
 const kbTab = await panel.evaluate(async () => (await chrome.tabs.query({ url: 'https://kotobank.jp/*' }))[0].id);
-const capKb = (withSelection) => panel.evaluate(([id, sel]) => chrome.runtime.sendMessage({ type: 'capture-tab', tabId: id, withSelection: sel }), [kbTab, withSelection]);
+const capKb = (mode) => panel.evaluate(([id, m]) => chrome.runtime.sendMessage({ type: 'capture-tab', tabId: id, mode: m }), [kbTab, mode]);
 // a) 選択範囲がある項目（改訂新版 世界大百科事典）
 await kb.evaluate(() => {
   const r = document.createRange();
@@ -206,7 +206,7 @@ await kb.evaluate(() => {
   getSelection().removeAllRanges();
   getSelection().addRange(r);
 });
-let c = await capKb(true);
+let c = await capKb('use');
 assert.equal(c.ok, true, JSON.stringify(c));
 assert.equal(c.recordKey, 'kotobank:平野郷-864282#w-1199559', '選択範囲の項目の #w- を使う');
 // a2) 「世界大百科事典（旧版）内の平野郷の言及」の抜粋は目印が無い。直前の別辞書の項目（日本歴史地名大系）に飛ばず、何番目の抜粋かで決める
@@ -218,25 +218,57 @@ const selectIn = (selector) =>
     getSelection().addRange(r);
   }, selector);
 await selectIn('article#sekai_refs .ex:nth-of-type(2) section.description p, article#sekai_refs .ex:nth-of-type(2) section.description');
-c = await capKb(true);
+c = await capKb('use');
 assert.equal(c.recordKey, 'kotobank:平野郷-864282#w-ref2', '言及の 2 番目の抜粋');
 await selectIn('article#sekai_refs .ex section.description');
-c = await capKb(true);
+c = await capKb('use');
 assert.equal(c.recordKey, 'kotobank:平野郷-864282#w-ref1', '言及の 1 番目の抜粋');
 const refRec = await panel.evaluate(() => chrome.runtime.sendMessage({ type: 'resolve', input: 'https://kotobank.jp/word/%E5%B9%B3%E9%87%8E%E9%83%B7-864282#sekai_refs' }));
 assert.ok(refRec.candidates?.some((x) => x.extra?.wid === 'ref1'), '抜粋も候補に出る');
 await selectIn('article.histchimei .ex section.description');
-c = await capKb(true);
+c = await capKb('use');
 assert.match(c.recordKey, /#w-3354299$/, '日本歴史地名大系の最初の項目');
 // b) 選択なし・URL に #w- なし → 画面に見えている項目（先頭のマイペディア）
 await kb.evaluate(() => getSelection().removeAllRanges());
-c = await capKb(false);
+c = await capKb('use');
 assert.equal(c.recordKey, 'kotobank:平野郷-864282#w-864282', '画面位置から項目を決める');
 // c) URL に #w- があれば、選択が無いときはそれを使う
 await kb.goto(`${KB}#w-3354299`);
 await kb.evaluate(() => getSelection().removeAllRanges());
-c = await capKb(false);
+c = await capKb('use');
 assert.equal(c.recordKey, 'kotobank:平野郷-864282#w-3354299', 'URL の #w- を使う');
+assert.equal(c.entry?.from, 'url', '決め手が URL だと伝える');
+// e) 出典を作るだけ（use）では、クリップボードにも一節にも入らない。選択していた文と、同じページの他の項目の候補は返す
+const idbAll = (store) =>
+  panel.evaluate(
+    (st) =>
+      new Promise((res, rej) => {
+        const q = indexedDB.open('citebridge');
+        q.onerror = rej;
+        q.onsuccess = () => {
+          const g = q.result.transaction(st).objectStore(st).getAll();
+          g.onsuccess = () => res(g.result);
+          g.onerror = rej;
+        };
+      }),
+    store,
+  );
+assert.equal((await idbAll('clips')).some((x) => x.recordKey.startsWith('kotobank:')), false, 'use ではクリップボードに入らない');
+assert.equal((await idbAll('passages')).some((x) => x.recordKey.startsWith('kotobank:')), false, 'use では選択範囲を一節にしない');
+await selectIn('article.sekaidaihyakka section.description p');
+c = await capKb('use');
+assert.equal(c.entry.from, 'selection');
+assert.equal(c.entry.wid, '1199559');
+assert.ok(c.entry.candidates.length >= 6 && c.entry.candidates.some((x) => x.extra?.wid === '3354299'), '同じページの全項目が切り替え先の候補に出る');
+assert.ok(c.selection?.text.length > 0, '選択していた文を返す');
+assert.equal(c.passageId, undefined);
+// f) 明示的に保存したときだけ入る。同じ選択を繰り返しても一節は 1 つ
+await capKb('passage');
+c = await capKb('passage');
+assert.ok(c.passageId);
+const kbPassages = (await idbAll('passages')).filter((x) => x.recordKey === 'kotobank:平野郷-864282#w-1199559');
+assert.equal(kbPassages.length, 1, '同じ文は重ねて保存しない');
+assert.ok((await idbAll('clips')).some((x) => x.recordKey === 'kotobank:平野郷-864282#w-1199559'));
 await kb.close();
 // d) サイドパネルに #w- なしの URL を入れると、辞書名つきの候補が出る
 await panel.bringToFront();
@@ -255,7 +287,7 @@ await shot(panel, '7c-kotobank');
 const repo = await ctx.newPage();
 await repo.goto('https://cir.nii.ac.jp/e2e-repo'); // host_permissions に入っているホストで代用（任意のホストは実機では許可ダイアログが要る）
 const repoTab = await panel.evaluate(async () => (await chrome.tabs.query({ url: 'https://cir.nii.ac.jp/e2e-repo' }))[0].id);
-const capRepo = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'capture-tab', tabId: id, withSelection: false }), repoTab);
+const capRepo = await panel.evaluate((id) => chrome.runtime.sendMessage({ type: 'capture-tab', tabId: id, mode: 'save' }), repoTab);
 assert.equal(capRepo.ok, true, JSON.stringify(capRepo));
 const repoRec = await panel.evaluate(
   (key) =>

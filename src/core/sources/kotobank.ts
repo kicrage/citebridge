@@ -173,19 +173,31 @@ export function entryToRecord(e: KotobankEntry, page: KotobankPage): Partial<Cit
 
 export { ChooseEntryError };
 
-export async function fetchKotobank(id: DetectedId, ctx: SourceContext): Promise<SourceResult> {
+async function loadPage(id: DetectedId, ctx: SourceContext): Promise<KotobankPage> {
   const raw = await ctx.http.text(`https://kotobank.jp/word/${encodeURIComponent(id.value)}`, { headers: { Accept: 'text/html' } });
   const page = parseKotobankPage(raw);
   if (!page) throw new NotFoundError(`コトバンク: ${id.value}`);
+  return page;
+}
+
+const entryCandidates = (id: DetectedId, page: KotobankPage): DetectedId[] =>
+  page.entries.map((e) => ({ type: 'kotobank', value: id.value, extra: { wid: e.wid }, confidence: 'exact', label: entryLabel(e, page) }));
+
+/**
+ * そのページにある辞書の項目を、候補の形ですべて返す（項目が 1 つだけでも返す）。
+ * 取り込んだあとに「別の辞書の項目にする」を出すのに使う。HTTP はキャッシュ経由なので、取得直後なら通信しない。
+ */
+export async function listKotobankEntries(id: DetectedId, ctx: SourceContext): Promise<DetectedId[]> {
+  return entryCandidates(id, await loadPage(id, ctx));
+}
+
+export async function fetchKotobank(id: DetectedId, ctx: SourceContext): Promise<SourceResult> {
+  const page = await loadPage(id, ctx);
 
   let entry = id.extra?.wid ? page.entries.find((e) => e.wid === id.extra!.wid) : undefined;
   if (!entry && id.extra?.wid) throw new NotFoundError(`コトバンク: ${id.value} に #w-${id.extra.wid} の項目がありません`);
   if (!entry) {
-    if (page.entries.length > 1)
-      throw new ChooseEntryError(
-        page.entries.map((e) => ({ type: 'kotobank', value: id.value, extra: { wid: e.wid }, confidence: 'exact', label: entryLabel(e, page) })),
-        'コトバンクのどの辞書の項目を出典にするか選んでください',
-      );
+    if (page.entries.length > 1) throw new ChooseEntryError(entryCandidates(id, page), 'コトバンクのどの辞書の項目を出典にするか選んでください');
     entry = page.entries[0];
   }
   // raw にはページ全体ではなく採用した項目だけを持たせる（キャッシュ側で全文を持つので十分）

@@ -12,7 +12,7 @@ import {
   CdxTextInput,
   CdxToggleButtonGroup,
 } from '@wikimedia/codex';
-import { cdxIconAlert, cdxIconBookmark, cdxIconCopy, cdxIconReference } from '@wikimedia/codex-icons';
+import { cdxIconAlert, cdxIconBookmark, cdxIconCopy, cdxIconQuotes, cdxIconReference } from '@wikimedia/codex-icons';
 import { applyOverrides } from '@/core/merge/merge';
 import type { Passage, PassageMode } from '@/core/model/passage';
 import type { CiteRecord, SourceId } from '@/core/model/record';
@@ -23,10 +23,10 @@ import { wrapRef } from '@/core/templates/serialize';
 import { validateCall } from '@/core/templates/validate';
 import { nameToString } from '@/core/transforms/names';
 import { parseTemplateAt } from '@/core/wikitext/template';
-import { addClip, db } from '@/db/dexie';
+import { addClip, db, savePassageText } from '@/db/dexie';
 import { wikiInsert } from '@/lib/wiki-client';
 import { MODE_LABELS, SOURCE_LABELS, TYPE_LABELS, modeItems } from '../labels';
-import { article, copyText, notify, settings } from '../store';
+import { article, copyText, current, notify, settings } from '../store';
 import RecordForm from './RecordForm.vue';
 
 const props = defineProps<{
@@ -180,6 +180,21 @@ async function insert() {
   }
 }
 
+/** ページで選択されていた文があり、まだ一節にしていないとき、その文（取り込んだ出典に対するものだけ） */
+const pendingSelection = computed(() => (current.selection?.recordKey === props.record.key ? current.selection : undefined));
+
+/** 選択されていた文を一節として保存する（自動では保存しない）。保存するとクリップボードにも入る */
+async function saveSelection() {
+  const s = pendingSelection.value;
+  if (!s) return;
+  await patch({});
+  const p = await savePassageText(props.record.key, s.text, s.url);
+  await addClip(props.record.key);
+  current.passage = p;
+  current.selection = undefined;
+  notify('一節を保存しました。ページ番号はクリップボードのタブで入力できます');
+}
+
 async function clip() {
   await patch({});
   await addClip(props.record.key);
@@ -225,6 +240,15 @@ async function clip() {
         <cdx-select v-model:selected="mode" :menu-items="modeItems" :default-label="MODE_LABELS[mode]" />
       </cdx-field>
     </div>
+
+    <cdx-message v-if="pendingSelection && !passage && !compact" type="notice" inline>
+      <div class="cb-stack">
+        <span>ページで選択していた文: 「{{ pendingSelection.text.length > 40 ? pendingSelection.text.slice(0, 40) + '…' : pendingSelection.text }}」</span>
+        <div class="cb-row">
+          <cdx-button size="small" @click="saveSelection"><cdx-icon :icon="cdxIconQuotes" />一節として保存</cdx-button>
+        </div>
+      </div>
+    </cdx-message>
 
     <cdx-message v-if="passage" type="notice" inline>
       一節: 「{{ passage.text.length > 40 ? passage.text.slice(0, 40) + '…' : passage.text }}」

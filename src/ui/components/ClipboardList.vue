@@ -7,7 +7,7 @@ import { applyOverrides } from '@/core/merge/merge';
 import { inferPageKind, type Clip, type PageKind, type Passage } from '@/core/model/passage';
 import { pick } from '@/core/model/record';
 import { nameToString } from '@/core/transforms/names';
-import { db, removeClip, type StoredRecord } from '@/db/dexie';
+import { db, pruneEmptyClips, removeClip, type StoredRecord } from '@/db/dexie';
 import { TYPE_LABELS } from '../labels';
 
 const props = defineProps<{ focus?: { recordKey: string; passageId?: string } }>();
@@ -38,6 +38,15 @@ const shown = computed(() => {
   if (!q) return rows.value;
   return rows.value.filter((r) => [summary(r).title, summary(r).people, r.clip.memo, ...r.passages.map((p) => p.text)].join(' ').toLowerCase().includes(q));
 });
+
+/** 一節もメモもタグも無い項目（取り込んだだけで溜まったもの） */
+const isEmpty = (r: Row) => !r.passages.length && !r.clip.memo?.trim() && !r.clip.tags.length;
+const emptyCount = computed(() => rows.value.filter(isEmpty).length);
+
+async function prune() {
+  if (!confirm(`一節もメモも無い ${emptyCount.value} 件をクリップボードから外します。\n文献の記録は残るので、識別子や URL を入れればまた出典を作れます。`)) return;
+  await pruneEmptyClips();
+}
 
 function summary(r: Row) {
   if (!r.stored) return { title: r.clip.recordKey, people: '', year: '', type: '' };
@@ -97,8 +106,14 @@ async function saveMemo(r: Row, memo: string) {
   <div class="cb-stack">
     <cdx-search-input v-model="query" placeholder="題名・著者・一節で絞り込む" />
     <cdx-message v-if="!rows.length" type="notice">
-      出典クリップボードは空です。作成タブで取得した文献を保存するか、閲覧中のページで右クリック →「選択範囲を一節として保存」を使ってください。
+      出典クリップボードは空です。取得した文献を残したいときは、作成タブの「クリップボードに保存」を押すか、閲覧中のページで右クリック →「このページを出典クリップボードに取り込む」「選択範囲を一節として保存」を使ってください。出典を作るだけなら、保存しなくても使えます。
     </cdx-message>
+    <div v-if="emptyCount" class="cb-row">
+      <span class="cb-subtle">一節もメモも無い項目が {{ emptyCount }} 件あります</span>
+      <cdx-button size="small" weight="quiet" action="destructive" @click="prune">
+        <cdx-icon :icon="cdxIconTrash" />まとめて外す
+      </cdx-button>
+    </div>
     <ul class="cb-list">
       <li v-for="r in shown" :key="r.clip.recordKey" class="cb-item" :class="{ 'cb-item--active': open === r.clip.recordKey }">
         <div class="cb-stack">

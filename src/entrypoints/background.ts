@@ -1,15 +1,14 @@
 import { detectIds } from '@/core/ids/detect';
 import { idKey, type DetectedId } from '@/core/ids/types';
 import { mergeResults } from '@/core/merge/merge';
-import type { Passage } from '@/core/model/passage';
 import type { CiteRecord, SourceResult } from '@/core/model/record';
 import { pageResult } from '@/core/sources/pagemeta';
-import { ChooseEntryError } from '@/core/sources/kotobank';
+import { ChooseEntryError, listKotobankEntries } from '@/core/sources/kotobank';
 import { resolveId } from '@/core/sources/resolve';
-import { addClip, db, purgeExpiredRaw, saveRecord } from '@/db/dexie';
+import { addClip, purgeExpiredRaw, savePassageText, saveRecord } from '@/db/dexie';
 import { createCachedHttp } from '@/lib/cached-http';
 import { collectPage, type CapturedPage } from '@/lib/capture';
-import type { BgRequest, CaptureResponse, ResolveResponse } from '@/lib/messages';
+import type { BgRequest, CaptureMode, CaptureResponse, KotobankEntryInfo, ResolveResponse } from '@/lib/messages';
 import { loadSettings } from '@/lib/settings';
 
 const MENU_PASSAGE = 'citebridge-save-passage';
@@ -48,7 +47,7 @@ function primaryId(page: SourceResult, url: string): DetectedId | undefined {
   return fromUrl[0];
 }
 
-async function capture(tabId: number, tab: { url?: string; title?: string } | undefined, selectionText?: string, withSelection = true): Promise<CaptureResponse> {
+async function capture(tabId: number, tab: { url?: string; title?: string } | undefined, selectionText: string | undefined, mode: CaptureMode): Promise<CaptureResponse> {
   let snap: CapturedPage;
   let injected = true;
   try {
@@ -62,7 +61,7 @@ async function capture(tabId: number, tab: { url?: string; title?: string } | un
     if (!(await browser.permissions.contains({ origins: [origin] })))
       return {
         ok: false,
-        error: `このサイト（${new URL(tab.url).host}）のページを読む許可がありません。サイドパネルの「閲覧中のページから取り込む」で表示される許可を承認するか、ページ上で右クリック →「このページを出典クリップボードに取り込む」を使ってください`,
+        error: `このサイト（${new URL(tab.url).host}）のページを読む許可がありません。サイドパネルの「閲覧中のページから出典を作る」で表示される許可を承認するか、ページ上で右クリック →「このページを出典クリップボードに取り込む」を使ってください`,
       };
     snap = { url: tab.url, title: tab.title ?? '', metas: [], jsonLd: [], selection: selectionText ?? '' };
     injected = false;
@@ -71,8 +70,11 @@ async function capture(tabId: number, tab: { url?: string; title?: string } | un
   // ページの中を読めなかったときは URL を Citoid に任せる
   let pid = primaryId(page, snap.url) ?? (injected ? undefined : ({ type: 'url', value: snap.url, confidence: 'exact' } as DetectedId));
   // コトバンクの項目: 選択範囲があればその項目、URL に #w- があればそれ、無ければ画面に見えている項目
-  if (pid?.type === 'kotobank' && snap.entryAnchor && (snap.entryAnchor.from === 'selection' || !pid.extra?.wid))
+  let entryFrom: KotobankEntryInfo['from'] = 'url';
+  if (pid?.type === 'kotobank' && snap.entryAnchor && (snap.entryAnchor.from === 'selection' || !pid.extra?.wid)) {
+    entryFrom = snap.entryAnchor.from;
     pid = { ...pid, extra: { ...pid.extra, wid: snap.entryAnchor.wid } };
+  }
   let record: CiteRecord;
   let errors: { source: string; message: string }[] = [];
   if (pid) {
@@ -94,24 +96,27 @@ async function capture(tabId: number, tab: { url?: string; title?: string } | un
   }
   record.url ??= snap.url;
   await saveRecord(record, errors);
-  await addClip(record.key);
 
-  let passageId: string | undefined;
   const text = (snap.selection || selectionText || '').trim();
-  if (withSelection && text) {
-    const koma = detectIds(snap.url).find((d) => d.type === 'ndldc')?.extra?.koma;
-    const p: Passage = {
-      id: crypto.randomUUID(),
-      recordKey: record.key,
-      text,
-      ...(koma ? { page: String(koma), pageKind: 'koma' as const } : { pageKind: 'p' as const }),
-      sourceUrl: snap.url,
-      capturedAt: new Date().toISOString(),
-    };
-    await db.passages.put(p);
-    passageId = p.id;
+
+  // 出典を作るだけのとき（サイドパネルのボタン）は、クリップボードにも一節にも入れない。
+  // 取り込むたびに溜まっていくのを防ぐ。保存したいときは利用者が明示的に選ぶ
+  if (mode === 'use') {
+    let entry: KotobankEntryInfo | undefined;
+    if (pid?.type === 'kotobank') {
+      // 同じページの他の項目に切り替えられるよう候補を添える（HTTP はキャッシュ済みなので通信しない。失敗しても取り込みは成功にする）
+      const candidates = await listKotobankEntries(pid, await context()).catch(() => []);
+      const wid = pid.extra?.wid ?? candidates[0]?.extra?.wid;
+      if (wid && candidates.length > 1) entry = { wid, from: entryFrom, candidates };
+    }
+    return { ok: true, recordKey: record.key, ...(text ? { selection: { text, url: snap.url } } : {}), ...(entry ? { entry } : {}) };
   }
-  // サイドパネルに「いま取り込んだもの」を知らせる（ページ番号の入力を促す）
+
+  await addClip(record.key);
+  // 選択範囲を一節にするのは、利用者が「選択範囲を一節として保存」を選んだときだけ
+  let passageId: string | undefined;
+  if (mode === 'passage' && text) passageId = (await savePassageText(record.key, text, snap.url)).id;
+  // サイドパネルに「いま保存したもの」を知らせる（ページ番号の入力を促す）
   await browser.storage.local.set({ focus: { recordKey: record.key, passageId, at: Date.now() } });
   return { ok: true, recordKey: record.key, passageId };
 }
@@ -131,14 +136,14 @@ export default defineBackground(() => {
   browser.contextMenus.onClicked.addListener((info, tab) => {
     if (!tab?.id) return;
     openPanel(tab.windowId);
-    if (info.menuItemId === MENU_PASSAGE) capture(tab.id, tab, info.selectionText, true);
-    else if (info.menuItemId === MENU_PAGE) capture(tab.id, tab, undefined, false);
+    if (info.menuItemId === MENU_PASSAGE) capture(tab.id, tab, info.selectionText, 'passage');
+    else if (info.menuItemId === MENU_PAGE) capture(tab.id, tab, undefined, 'save');
   });
 
   browser.commands.onCommand.addListener((command, tab) => {
     if (command !== 'save-passage' || !tab?.id) return;
     openPanel(tab.windowId);
-    capture(tab.id, tab, undefined, true);
+    capture(tab.id, tab, undefined, 'passage');
   });
 
   browser.runtime.onMessage.addListener((msg: BgRequest, _sender, sendResponse) => {
@@ -149,7 +154,7 @@ export default defineBackground(() => {
     if (msg?.type === 'capture-tab') {
       browser.tabs
         .get(msg.tabId)
-        .then((tab) => capture(msg.tabId, tab, undefined, msg.withSelection))
+        .then((tab) => capture(msg.tabId, tab, undefined, msg.mode))
         .catch((e) => ({ ok: false, error: String(e?.message ?? e) }))
         .then(sendResponse);
       return true;

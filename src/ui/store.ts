@@ -3,7 +3,7 @@ import type { CiteRecord } from '@/core/model/record';
 import type { Passage } from '@/core/model/passage';
 import { DEFAULT_SETTINGS, type Settings } from '@/core/settings';
 import { detectStyle, type ArticleStyle } from '@/core/wikitext/refs';
-import type { WikiStatus } from '@/lib/messages';
+import type { KotobankEntryInfo, WikiStatus } from '@/lib/messages';
 import { loadSettings, onSettingsChanged, saveSettings } from '@/lib/settings';
 import { wikiGetText, wikiStatus } from '@/lib/wiki-client';
 
@@ -43,7 +43,14 @@ export async function refreshArticle(): Promise<void> {
 }
 
 /** 作成タブで編集中のもの */
-export const current = reactive<{ record?: CiteRecord; passage?: Passage }>({});
+export const current = reactive<{
+  record?: CiteRecord;
+  passage?: Passage;
+  /** 閲覧中のページで選択されていた文。利用者が望めば一節として保存する（自動では保存しない） */
+  selection?: { text: string; url: string; recordKey: string };
+  /** コトバンクで使った辞書の項目と、切り替え先の候補 */
+  entry?: KotobankEntryInfo;
+}>({});
 
 export interface Notice {
   id: number;
